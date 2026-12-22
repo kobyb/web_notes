@@ -49,6 +49,11 @@
   kbd { display: inline-block; min-width: 1.2em; text-align: center; border: 1px solid #c4c4cc; border-bottom-width: 2px; border-radius: 4px;
         padding: 0 5px; background: #f6f6f8; font: 12px ui-monospace, monospace; line-height: 1.5; color: #222; }
   .pad { display: none; }
+  @media screen and (min-width: 761px) and (max-width: 1100px) and (pointer: fine) {
+    .bar { font-size: 12px; gap: 4px 8px; }
+    .grp { padding-right: 8px; }
+    .bar button, .bar select, .bar input { padding: 4px 5px; }
+  }
   /* phones and tablets: sheets strip on top, one-row scrolling toolbar, note keys along the bottom */
   @media screen and (max-width: 760px), screen and (pointer: coarse) {
     body { display: block; }
@@ -124,10 +129,18 @@
     <button data-k="v1" title="Play this bar the first time only">1st ending</button>
     <button data-k="v2" title="Play this bar the second time only">2nd ending</button>
   </div></div>
+  <div class="grp"><small>Coda</small><div>
+    <button data-k="segno" title="Mark the start of this bar as the D.S. return point">Segno</button>
+    <button data-k="tocoda" title="Jump to the Coda after this bar on the return or second pass">To Coda</button>
+    <button data-k="dc" title="After this bar, return to the beginning and follow the To Coda mark">D.C. al Coda</button>
+    <button data-k="ds" title="After this bar, return to the Segno and follow the To Coda mark">D.S. al Coda</button>
+    <button data-k="coda" title="Start the Coda at this bar">Coda</button>
+  </div></div>
   <div class="grp"><small>Sheet</small><div>
     <label>Clef <select id="clef"><option value="treble">Treble<option value="bass">Bass<option value="alto">Alto (C)<option value="tenor">Tenor (C)</select></label>
     <label>Key <select id="key"></select></label>
     <label>Time <select id="time"></select></label>
+    <label>Pickup <select id="pickup" title="Anacrusis · length of the first bar as a fraction of a whole note"></select></label>
     <label>Tempo <input id="tempo" type="number" min="30" max="300" title="Quarter notes per minute"></label>
   </div></div>
   <div class="grp"><small>Transpose</small><div>
@@ -151,7 +164,7 @@
   <input id="composer" class="composer" placeholder="Composer" aria-label="Composer">
   <div id="score"></div>
   <details class="hint" open>
-    <summary>Keyboard shortcuts</summary>
+    <summary>Keyboard shortcuts and notation</summary>
     <div class="keys">
       <section><h4>Write</h4>
         <p><kbd>Enter</kbd> Add the next note</p>
@@ -187,6 +200,12 @@
         <p><kbd>Space</kbd> Play or stop</p>
         <p><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> Undo</p>
       </section>
+      <section><h4>Pickup (anacrusis)</h4>
+        <p>Choose the length of the opening bar under <b>Pickup</b>. For one beat in 4/4, choose 1/4. The next bar starts on the downbeat.</p>
+      </section>
+      <section><h4>Coda</h4>
+        <p>Put <b>To Coda</b> on the bar you jump from and <b>Coda</b> where you land. Between them, use <b>D.C. al Coda</b> to restart or <b>D.S. al Coda</b> to return to an earlier <b>Segno</b>. With just a repeat, the jump happens on the second pass.</p>
+      </section>
     </div>
   </details>
 </main>
@@ -206,6 +225,11 @@
 const VF = Vex.Flow, STORE = 'web_notes', PAGE = 1000, H = 150, SVG = 'http://www.w3.org/2000/svg';
 const KEYS = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, 'C#': 7, F: -1, Bb: -2, Eb: -3, Ab: -4, Db: -5, Gb: -6, Cb: -7 };
 const TIMES = ['2/4', '3/4', '4/4', '5/4', '2/2', '3/8', '6/8', '9/8', '12/8'];
+const barUnits = time => { const [num, den] = time.split('/'); return num * 96 / den; };
+const pickupLength = (u, time) => Number.isInteger(u) && u > 0 && u % 6 === 0 && u < barUnits(time) ? u : 0;
+const SIGNS = ['segno', 'coda'], RETURNS = ['dc', 'ds'], JUMPS = ['tocoda', ...RETURNS];
+const JUMP_TEXT = { tocoda: 'To Coda', dc: 'D.C. al Coda', ds: 'D.S. al Coda' };
+const BAR_MARKS = { rs: false, re: false, volta: 0, sign: '', jump: '' };
 const UNITS = { w: 96, h: 48, q: 24, 8: 12, 16: 6, 32: 3 };  // in 96ths of a whole note, so triplets stay whole numbers
 const SPLIT = [[96, 'w'], [72, 'h', 1], [48, 'h'], [36, 'q', 1], [24, 'q'], [18, '8', 1], [12, '8'], [9, '16', 1], [6, '16'], [3, '32']];
 const DUR_KEY = { 1: 'w', 2: 'h', 4: 'q', 8: '8', 6: '16' };
@@ -215,12 +239,12 @@ const $ = id => document.getElementById(id);
 const FIELDS = ['title', 'composer', 'tempo', 'clef', 'key', 'time'], NOTE_FIELDS = ['lyric', 'sym', 'dyn', 'art'];
 const MID = { treble: 34, bass: 22, alto: 28, tenor: 26 };    // step on the middle staff line: B4, D3, C4, A3
 const dirty = d => JSON.stringify(d) !== JSON.stringify(blank());   // has anything worth a confirmation
-const blank = () => ({ title: '', composer: '', tempo: 100, clef: 'treble', key: 'C', time: '4/4', notes: [] });
+const blank = () => ({ title: '', composer: '', tempo: 100, clef: 'treble', key: 'C', time: '4/4', pickup: 0, notes: [] });
 
 // A pitch is { step, alter }: step = octave*7 + letter index (C=0), alter = -1/0/1 (the actual pitch, not the printed accidental).
-// A note has one pitch of its own (the one the keys edit) plus any extra chord pitches. rs/re/volta mark the bar the note sits in.
+// A note has one pitch of its own plus extra chord pitches. Bar marks travel with the note where they were set.
 const mkNote = (step, alter) => ({ step, alter, chord: [], dur: 'q', dot: false, trip: false, rest: false, tie: false, slur: false,
-  lyric: '', sym: '', dyn: '', art: '', rs: false, re: false, volta: 0 });
+  lyric: '', sym: '', dyn: '', art: '', ...BAR_MARKS });
 const okPitch = q => q && Number.isInteger(q.step) && q.step >= 14 && q.step <= 49 && [-1, 0, 1].includes(q.alter);
 
 // Parses saved text (localStorage or a file) and keeps only what the app can draw, so bad data can't break rendering.
@@ -230,11 +254,13 @@ function readSheets(text) {
     .filter(d => d && Array.isArray(d.notes)).map(d => ({
       title: String(d.title ?? ''), composer: String(d.composer ?? ''), tempo: Math.max(30, Math.min(300, +d.tempo || 100)),
       clef: has(MID, d.clef) ? d.clef : b.clef, key: has(KEYS, d.key) ? d.key : b.key, time: TIMES.includes(d.time) ? d.time : b.time,
+      pickup: pickupLength(d.pickup, TIMES.includes(d.time) ? d.time : b.time),
       notes: d.notes.filter(n => okPitch(n) && has(UNITS, n.dur)).map(n => ({
         ...mkNote(n.step, n.alter), dur: String(n.dur), dot: !!n.dot, trip: !!n.trip, rest: !!n.rest, tie: !!n.tie, slur: !!n.slur,
         chord: (Array.isArray(n.chord) ? n.chord : []).filter(okPitch).map(q => ({ step: q.step, alter: q.alter })),
         lyric: str(n.lyric, 40), sym: str(n.sym, 20), dyn: has(DYN, n.dyn) ? n.dyn : '', art: has(ARTS, n.art) ? n.art : '',
         rs: !!n.rs, re: !!n.re, volta: n.volta === 1 || n.volta === 2 ? n.volta : 0,
+        sign: SIGNS.includes(n.sign) ? n.sign : '', jump: JUMPS.includes(n.jump) ? n.jump : '',
       })),
     }));
   return { sheets: list, active: Math.max(0, Math.min(list.length - 1, s?.active | 0)) };
@@ -271,14 +297,14 @@ function shift(q, d, flats) {
 // Lays notes out into bars as pieces { i, dur, dot, trip, first, cont }. A note that crosses a barline becomes several
 // pieces tied together (cont = tied to the next piece); first marks the piece that carries the note's lyric, marks, etc.
 // ponytail: triplets are never split, and nothing is split in a bar whose triplets leave an untidy remainder; such bars run long.
-function measures(notes, time) {
-  const [num, den] = time.split('/').map(Number), cap = num * 96 / den, ms = [[]];
-  let fill = 0;
-  const bar = () => { if (fill >= cap) { ms.push([]); fill = 0; } return ms.at(-1); };
+function measures(notes, time, pickup = 0) {
+  const full = barUnits(time), ms = [[]];
+  let fill = 0, cap = pickup || full;
+  const bar = () => { if (fill >= cap) { ms.push([]); fill = 0; cap = full; } return ms.at(-1); };
   notes.forEach((n, i) => {
     let left = units(n), first = true;
-    const room = cap - (bar(), fill);
-    if (left <= room || n.trip || room % 3 || left % 3) { bar().push({ i, dur: n.dur, dot: !!n.dot, trip: !!n.trip, first }); fill += left; return; }
+    const current = bar(), room = cap - fill;
+    if (left <= room || n.trip || room % 3 || left % 3) { current.push({ i, dur: n.dur, dot: !!n.dot, trip: !!n.trip, first }); fill += left; return; }
     while (left > 0) {
       const b = bar();
       let take = Math.min(left, cap - fill);
@@ -290,20 +316,43 @@ function measures(notes, time) {
   return ms;
 }
 
-// Note indices in playing order, following repeats and first/second endings. bs: [{ idx, rs, re, volta }]
+// Bar indices in playing order. Only take a return if the entire route exists in score order.
 function playOrder(bs) {
   const out = [];
-  let start = 0, pass = 1;
+  const to = bs.findIndex(m => m.jump === 'tocoda'), coda = bs.findIndex(m => m.sign === 'coda');
+  const back = bs.findIndex(m => RETURNS.includes(m.jump));
+  const from = bs[back]?.jump === 'ds' ? bs.findIndex(m => m.sign === 'segno') : 0;
+  const canReturn = from >= 0 && from <= to && to < back && back < coda;
+  let start = 0, pass = 1, returning = false;
   for (let i = 0, guard = 0; i < bs.length && guard < 10000; guard++) {
     const m = bs[i];
     if (m.rs && pass === 1) start = i;
-    if (m.volta === 1 && pass === 2) { if (m.re) { pass = 1; start = i + 1; } i++; continue; }   // skip the first ending the second time
-    out.push(...m.idx);
+    if (m.volta === 1 && (pass === 2 || returning)) { if (m.re) { pass = 1; start = i + 1; } i++; continue; }
+    out.push(i);
+    if (i === to && coda > to && (returning || back < 0 && pass === 2)) {
+      i = start = coda; pass = 1; returning = false; continue;
+    }
+    if (returning) { i++; continue; }                         // omit repeats on a D.C. or D.S. return
     if (m.re && pass === 1) { pass = 2; i = start; continue; }
     if (m.re) { pass = 1; start = i + 1; }
+    if (canReturn && i === back) { returning = true; pass = 1; i = from; continue; }
     i++;
   }
   return out;
+}
+
+// Join split notes only across consecutive bars. A jump can cut a sustained note short.
+function playNotes(bs) {
+  const seq = [];
+  let prev = -1;
+  for (const k of playOrder(bs)) {
+    for (const p of bs[k].ps) {
+      if (!p.first && seq.at(-1)?.i === p.i && (prev === k || prev + 1 === k)) seq.at(-1).len += units(p);
+      else seq.push({ i: p.i, len: units(p) });
+      prev = k;
+    }
+  }
+  return seq;
 }
 
 // ponytail: full re-engrave on every edit; cache per-line SVGs if scores get long enough to lag.
@@ -319,10 +368,12 @@ function render() {
     const n = ns[p.i], text = p.first ? Math.max(n.lyric.length, n.sym.length) * 8 + 10 : 0;
     return Math.max((UNITS[p.dur] < 12 ? 30 : 38) + (n.chord.length ? 8 : 0), text);
   };
-  const ms = bars = measures(ns, doc.time).map(ps => {
+  const ms = bars = measures(ns, doc.time, doc.pickup).map(ps => {
     const idx = ps.filter(p => p.first).map(p => p.i), own = idx.map(i => ns[i]);
-    return { ps, idx, rs: own.some(n => n.rs), re: own.some(n => n.re), volta: own.find(n => n.volta)?.volta || 0,
-             w: ps.length ? 26 + ps.reduce((a, p) => a + pieceW(p), 0) : W };
+    const sign = own.find(n => n.sign)?.sign, jump = own.find(n => n.jump)?.jump;
+    const markW = (sign ? 36 : 0) + (jump ? jump === 'tocoda' ? 70 : 102 : 0);
+    return { ps, idx, sign, jump, rs: own.some(n => n.rs), re: own.some(n => n.re), volta: own.find(n => n.volta)?.volta || 0,
+             w: ps.length ? Math.max(markW, 26 + ps.reduce((a, p) => a + pieceW(p), 0)) : W };
   });
   const lines = [];
   for (const m of ms) {
@@ -339,11 +390,12 @@ function render() {
     div.className = 'sys';
     const r = new VF.Renderer(div, VF.Renderer.Backends.SVG);
     r.resize(W + 2, H);
-    const ctx = r.getContext(), svg = div.querySelector('svg'), hd = l.used - l.sum, drawn = [];
+    const ctx = r.getContext(), svg = div.querySelector('svg'), hd = l.used - l.sum, drawn = [], directions = [];
     let scale = (W - hd) / l.sum, x = 0, stave0;
     if (li >= lastLi) scale = Math.min(scale, 1.3);   // don't stretch a short final line
     l.ms.forEach((m, k) => {
       const width = m.w * scale + (k ? 0 : hd), stave = new VF.Stave(x, 15, width), mi = ms.indexOf(m);
+      if (m.sign || m.jump) directions.push({ m, left: x, right: x + width });
       x += width;
       if (!k) {
         stave0 = stave;
@@ -399,12 +451,13 @@ function render() {
       hi = Math.min(hi, bb.getY()); lo = Math.max(lo, bb.getY() + bb.getH());
       if (!mi) hi0 = Math.min(hi0, bb.getY());
     });
-    const text = (s, y, str, font) => {
+    const textAt = (x, y, str, font, anchor = 'middle') => {
       const t = svg.appendChild(document.createElementNS(SVG, 'text'));
       t.textContent = str;
-      Object.entries({ x: (s.getNoteHeadBeginX() + s.getNoteHeadEndX()) / 2, y, 'text-anchor': 'middle', style: 'font: ' + font })
+      Object.entries({ x, y, 'text-anchor': anchor, style: 'font: ' + font })
         .forEach(([k, v]) => t.setAttribute(k, v));
     };
+    const text = (s, ...args) => textAt((s.getNoteHeadBeginX() + s.getNoteHeadEndX()) / 2, ...args);
     const own = drawn.filter(d => d.p.first), anyDyn = own.some(d => d.n.dyn);
     if (own.some(d => d.n.art)) hi -= 16;                      // keep chord symbols clear of fermatas and accents
     own.forEach(({ s, n, mi }) => {
@@ -416,6 +469,14 @@ function render() {
       if (ms[0].volta) hi0 = Math.min(hi0, 5);
       const base = stave0.getYForTopText(1);
       new VF.StaveTempo({ duration: 'q', bpm: doc.tempo }, stave0.getNoteStartX() - 10, Math.min(0, hi0 - 14 - base)).setContext(ctx).draw(stave0, 0);
+    }
+    // Keep directions above the tempo, endings and chord symbols, even on a narrow line.
+    if (directions.length) {
+      const y = svg.getBBox().y - 10;
+      for (const { m, left, right } of directions) {
+        if (m.sign) VF.Glyph.renderGlyph(ctx, left + 5, y - 6, 26, m.sign);
+        if (m.jump) textAt(right - 5, y, JUMP_TEXT[m.jump], 'italic bold 16px Georgia, serif', 'end');
+      }
     }
     div.onclick = e => {
       const box = div.getBoundingClientRect(), cx = (e.clientX - box.left) * (W + 2) / box.width;
@@ -486,7 +547,15 @@ function showCursor() {
   listSheets();
   const on = n && { '.': n.dot, 3: n.trip, r: n.rest, t: n.tie, s: n.slur, '#': !n.rest && n.alter === 1, '-': !n.rest && n.alter === -1,
                     rs: bar?.rs, re: bar?.re, v1: bar?.volta === 1, v2: bar?.volta === 2 };
-  document.querySelectorAll('[data-k]').forEach(el => el.classList.toggle('on', !!n && (DUR_KEY[el.dataset.k] === n.dur || !!on[el.dataset.k])));
+  document.querySelectorAll('[data-k]').forEach(el => {
+    const k = el.dataset.k;
+    const pressed = !!n && (DUR_KEY[k] === n.dur || !!on[k] || bar?.sign === k || bar?.jump === k);
+    el.classList.toggle('on', pressed);
+    if (SIGNS.includes(k) || JUMPS.includes(k)) {
+      el.disabled = !bar;
+      el.setAttribute('aria-pressed', pressed);
+    }
+  });
   NOTE_FIELDS.forEach(id => {
     const el = $(id), v = n?.[id] ?? '';
     if (el.value !== v) el.value = v;
@@ -503,7 +572,17 @@ function fitWidth() {
 function relayout(w) { if (w !== W) { W = w; render(); } }
 addEventListener('resize', () => relayout(fitWidth()));
 addEventListener('beforeprint', () => relayout(PAGE));        // paper always gets the full-width layout
-function fill() { FIELDS.forEach(id => $(id).value = doc[id]); }
+function fillPickup() {
+  const el = $('pickup');
+  el.replaceChildren(new Option('None', 0));
+  for (let u = 6; u < barUnits(doc.time); u += 6) {
+    let num = u / 6, den = 16;
+    while (num % 2 === 0 && den > 1) { num /= 2; den /= 2; }
+    el.add(new Option(num + '/' + den, u));
+  }
+  el.value = doc.pickup;
+}
+function fill() { FIELDS.forEach(id => $(id).value = doc[id]); fillPickup(); }
 function store() { sheets[active] = doc; try { localStorage.setItem(STORE, JSON.stringify({ sheets, active })); } catch {} }
 // ponytail: undo history is per visit to a sheet; switching sheets clears it.
 function openSheet(i) {
@@ -555,9 +634,9 @@ function act(k) {
       .sort((x, y) => Math.abs(x - n.step) - Math.abs(y - n.step))[0];
   };
   const cut = () => {
-    for (let i = a; i <= b; i++) {                             // a bar keeps its repeat/ending marks if any of its notes survive
+    for (let i = a; i <= b; i++) {                             // a bar keeps its marks if any of its notes survive
       const keep = ns[barOf(i)?.idx.find(j => j < a || j > b)], x = ns[i];
-      if (keep) { keep.rs ||= x.rs; keep.re ||= x.re; keep.volta ||= x.volta; }
+      if (keep) for (const f in BAR_MARKS) keep[f] ||= x[f];
     }
     ns.splice(a, b - a + 1); cur = Math.max(a - 1, ns.length ? 0 : -1); sel = null;
   };
@@ -572,7 +651,7 @@ function act(k) {
     cur = Math.max(Math.min(cur, doc.notes.length - 1), doc.notes.length ? 0 : -1); sel = null; fill(); return render();
   }
   if (k === 'paste') {
-    const add = JSON.parse(clip).map(x => ({ ...x, rs: false, re: false, volta: 0 }));   // bar marks are not copied
+    const add = JSON.parse(clip).map(x => ({ ...x, ...BAR_MARKS }));   // bar marks are not copied
     if (!add.length) return;
     ns.splice(cur + 1, 0, ...add); cur += add.length; sel = null;
     return commit();
@@ -624,6 +703,14 @@ function act(k) {
   else if (k === '#' || k === '+' || k === '=') { n.alter = 1; blip(n); }
   else if (k === '-') { n.alter = -1; blip(n); }
   else if (k === 'n') { n.alter = 0; blip(n); }
+  else if (SIGNS.includes(k) || JUMPS.includes(k)) {
+    const field = SIGNS.includes(k) ? 'sign' : 'jump', bar = barOf(cur), had = bar[field] === k;
+    // One of each sign, one To Coda and one return per sheet. Clicking again moves or clears it.
+    const replace = RETURNS.includes(k) ? RETURNS : [k];
+    for (const x of ns) if (replace.includes(x[field])) x[field] = '';
+    for (const i of bar.idx) ns[i][field] = '';
+    if (!had) n[field] = k;
+  }
   else if (/^(rs|re|v1|v2)$/.test(k)) {                        // bar marks live on the notes of that bar
     const [f, v] = { rs: ['rs', true], re: ['re', true], v1: ['volta', 1], v2: ['volta', 2] }[k];
     const inBar = barOf(cur).idx.map(i => ns[i]), had = inBar.some(x => x[f] === v);
@@ -646,25 +733,25 @@ function stop() {
 }
 function play() {
   if (ac) return stop();
-  const ns = doc.notes, seq = playOrder(bars);
+  const ns = doc.notes, seq = playNotes(bars);
   if (!seq.length) return;
   ac = new AudioContext(); sel = null;
   const t0 = ac.currentTime + 0.05, sec = secPer(doc.tempo);
-  const holds = k => seq[k + 1] === seq[k] + 1 && tiesTo(seq[k])                     // tied to the very next note, same pitches
-    && pitches(ns[seq[k]]).map(midi).join() === pitches(ns[seq[k + 1]]).map(midi).join();
+  const holds = k => seq[k + 1]?.i === seq[k].i + 1 && tiesTo(seq[k].i)
+    && pitches(ns[seq[k].i]).map(midi).join() === pitches(ns[seq[k + 1].i]).map(midi).join();
   let t = t0, held = false, vol = DYN.mf;
-  seq.forEach((i, k) => {
+  seq.forEach(({ i, len }, k) => {
     const n = ns[i];
     if (n.dyn) vol = DYN[n.dyn];
     timers.push(setTimeout(() => { cur = i; showCursor(); }, (t - t0) * 1000));
     if (!n.rest && !held) {
-      let len = units(n), j = k;
-      while (holds(j)) len += units(ns[seq[++j]]);
-      if (n.art === 'staccato') len /= 2;
-      pitches(n).forEach(q => tone(ac, midi(q), t, len * sec, vol * (n.art === 'accent' || n.art === 'marcato' ? 1.4 : 1)));
+      let sustain = len, j = k;
+      while (holds(j)) sustain += seq[++j].len;
+      if (n.art === 'staccato') sustain /= 2;
+      pitches(n).forEach(q => tone(ac, midi(q), t, sustain * sec, vol * (n.art === 'accent' || n.art === 'marcato' ? 1.4 : 1)));
     }
     held = holds(k);
-    t += units(n) * sec * (n.art === 'fermata' ? 1.5 : 1);
+    t += len * sec * (n.art === 'fermata' ? 1.5 : 1);
   });
   timers.push(setTimeout(stop, (t - t0) * 1000 + 100));
   showCursor();
@@ -740,16 +827,18 @@ function toXML() {
   const [beats, beatType] = doc.time.split('/'), [sign, line] = { treble: ['G', 2], bass: ['F', 4], alto: ['C', 3], tenor: ['C', 4] }[doc.clef];
   const TYPE = { w: 'whole', h: 'half', q: 'quarter', 8: 'eighth', 16: '16th', 32: '32nd' };
   const ART = { staccato: 'staccato', accent: 'accent', tenuto: 'tenuto', marcato: 'strong-accent' };
+  const jumpSound = { tocoda: 'tocoda="1"', dc: 'dacapo="yes"', ds: 'dalsegno="1"' };
   const tied = (i, j, q) => tiesTo(Math.min(i, j)) && pitches(ns[j]).some(r => same(q, r));   // note i's pitch q is tied to note j
   const body = bars.map((m, k) => {
     const pv = bars[k - 1]?.volta === m.volta, nv = bars[k + 1]?.volta === m.volta, last = k === bars.length - 1;
-    let x = `<measure number="${k + 1}">`;
+    let x = doc.pickup && !k ? '<measure number="0" implicit="yes">' : `<measure number="${doc.pickup ? k : k + 1}">`;
     if (!k) x += `<attributes><divisions>24</divisions><key><fifths>${KEYS[doc.key]}</fifths></key><time><beats>${beats}</beats>`
       + `<beat-type>${beatType}</beat-type></time><clef><sign>${sign}</sign><line>${line}</line></clef></attributes>`
       + `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${doc.tempo}</per-minute>`
       + `</metronome></direction-type><sound tempo="${doc.tempo}"/></direction>`;
     if (m.rs || m.volta && !pv) x += `<barline location="left">${m.rs ? '<bar-style>heavy-light</bar-style>' : ''}`
       + `${m.volta && !pv ? `<ending number="${m.volta}" type="start"/>` : ''}${m.rs ? '<repeat direction="forward"/>' : ''}</barline>`;
+    if (m.sign) x += `<direction placement="above"><direction-type><${m.sign}/></direction-type><sound ${m.sign}="1"/></direction>`;
     m.ps.forEach(p => {
       const i = p.i, n = ns[i], lead = p.first;
       if (lead && n.dyn) x += `<direction placement="below"><direction-type><dynamics><${n.dyn}/></dynamics></direction-type></direction>`;
@@ -769,6 +858,7 @@ function toXML() {
           + (one && n.lyric ? `<lyric number="1"><syllabic>single</syllabic><text>${esc(n.lyric)}</text></lyric>` : '') + '</note>';
       });
     });
+    if (m.jump) x += `<direction placement="above"><direction-type><words>${JUMP_TEXT[m.jump]}</words></direction-type><sound ${jumpSound[m.jump]}/></direction>`;
     if (m.re || m.volta && !nv || last) x += `<barline location="right">${m.re || last ? '<bar-style>light-heavy</bar-style>' : ''}`
       + `${m.volta && !nv ? `<ending number="${m.volta}" type="${m.volta === 1 ? 'stop' : 'discontinue'}"/>` : ''}${m.re ? '<repeat direction="backward"/>' : ''}</barline>`;
     return x + '</measure>';
@@ -833,9 +923,14 @@ $('dyn').add(new Option('Dynamic: none', '')); $('art').add(new Option('Articula
 for (const id of ['dyn', 'art']) for (const v of Object.keys(id === 'dyn' ? DYN : ARTS)) $(id).add(new Option(LABEL[v], v));
 FIELDS.forEach(id => {
   const el = $(id);
-  el.oninput = () => { doc[id] = id === 'tempo' ? Math.max(30, Math.min(300, +el.value || 100)) : el.value; commit(); };
+  el.oninput = () => {
+    doc[id] = id === 'tempo' ? Math.max(30, Math.min(300, +el.value || 100)) : el.value;
+    if (id === 'time') { doc.pickup = pickupLength(doc.pickup, doc.time); fillPickup(); }
+    commit();
+  };
   if (el.tagName === 'SELECT') el.onchange = () => el.blur();
 });
+$('pickup').onchange = e => { doc.pickup = +e.target.value; e.target.blur(); commit(); };
 NOTE_FIELDS.forEach(id => {
   const el = $(id);
   el.oninput = () => { if (doc.notes[cur]) { doc.notes[cur][id] = el.value; commit(); } };
@@ -844,14 +939,25 @@ NOTE_FIELDS.forEach(id => {
 
 // self-check: fails loudly in the console if the pitch, bar, repeat or timing maths break
 {
-  const bar = (notes, time) => measures(notes, time).map(m => m.map(p => p.dur + (p.dot ? '.' : '') + (p.cont ? '~' : '')).join(' ')).join(' | ');
+  const bar = (notes, time, pickup) => measures(notes, time, pickup).map(m => m.map(p => p.dur + (p.dot ? '.' : '') + (p.cont ? '~' : '')).join(' ')).join(' | ');
   const C4 = { step: 28, alter: 0 };
   console.assert(midi({ step: 33, alter: 0 }) === 69 && keyAlter(3, 1) === 1 && keyAlter(6, -1) === -1 && keyAlter(0, 2) === 1, 'pitch');
   console.assert(bar([{ dur: 'q' }, { dur: 'h', dot: true }, { dur: '8' }], '4/4') === 'q h. | 8'
     && bar([{ dur: 'w' }], '3/4') === 'h.~ | q' && bar([{ dur: 'h', dot: true }, { dur: 'h' }], '4/4') === 'h. q~ | q'
     && bar([{ dur: '8', trip: true }, { dur: '8', trip: true }, { dur: '8', trip: true }, { dur: 'q' }], '2/4') === '8 8 8 q', 'bars');
-  console.assert(playOrder([{ idx: [0], rs: true }, { idx: [1], volta: 1, re: true }, { idx: [2], volta: 2 }, { idx: [3], re: true }]).join() === '0,1,0,2,3,2,3'
-    && playOrder([{ idx: [0] }, { idx: [1], re: true }]).join() === '0,1,0,1', 'repeats');
+  console.assert(bar([{ dur: '8' }, { dur: 'w' }, { dur: 'q' }], '4/4', 12) === '8 | w | q'
+    && bar([{ dur: 'h' }], '3/4', 24) === 'q~ | q' && pickupLength(36, '3/8') === 0, 'pickup');
+  console.assert(playOrder([{ rs: true }, { volta: 1, re: true }, { volta: 2 }, { re: true }]).join() === '0,1,0,2,3,2,3'
+    && playOrder([{}, { re: true }]).join() === '0,1,0,1', 'repeats');
+  const to = { jump: 'tocoda' }, coda = { sign: 'coda' };
+  console.assert(playOrder([{}, to, { jump: 'dc' }, coda]).join() === '0,1,2,0,1,3'
+    && playOrder([{}, { sign: 'segno' }, to, { jump: 'ds' }, coda]).join() === '0,1,2,3,1,2,4'
+    && playOrder([{ ...to, rs: true }, { volta: 1, re: true }, { volta: 2, jump: 'dc' }, coda]).join() === '0,1,0,2,0,3'
+    && playOrder([to, { re: true }, coda]).join() === '0,1,0,2'
+    && playOrder([to, { jump: 'ds' }, coda]).join() === '0,1,2', 'coda');
+  const split = measures([{ dur: 'h' }, { dur: 'h', dot: true }, { dur: 'q' }], '4/4', 24);
+  console.assert(playNotes([{ ...to, ps: split[0] }, { re: true, ps: split[1] }, { ...coda, ps: split[2] }])
+    .map(n => n.len).join() === '48,72,24,24', 'hold across the pickup barline but stop at the coda jump');
   console.assert(same(shift(C4, 1), { step: 28, alter: 1 }) && same(shift(C4, 1, true), { step: 29, alter: -1 })
     && same(shift({ step: 34, alter: 0 }, 1), { step: 35, alter: 0 }) && same(shift(C4, -1), { step: 27, alter: 0 })
     && shift({ step: 49, alter: 0 }, 2) === null, 'transpose');
