@@ -104,6 +104,7 @@
     <button data-k="4" title="Quarter note (key 4)">Quarter</button>
     <button data-k="8" title="Eighth note (key 8)">8th</button>
     <button data-k="6" title="Sixteenth note (key 6)">16th</button>
+    <button data-k="5" title="Thirty-second note (key 5)">32nd</button>
     <button data-k="." title="Dotted: half as long again (key .)">Dotted</button>
     <button data-k="3" title="Triplet: three notes in the time of two (key 3)">Triplet</button>
   </div></div>
@@ -175,7 +176,7 @@
       </section>
       <section><h4>Length</h4>
         <p><kbd>1</kbd> Whole &nbsp;<kbd>2</kbd> Half &nbsp;<kbd>4</kbd> Quarter</p>
-        <p><kbd>8</kbd> Eighth &nbsp;<kbd>6</kbd> Sixteenth</p>
+        <p><kbd>8</kbd> Eighth &nbsp;<kbd>6</kbd> Sixteenth &nbsp;<kbd>5</kbd> 32nd</p>
         <p><kbd>.</kbd> Dotted &nbsp;<kbd>3</kbd> Triplet</p>
         <p><kbd>R</kbd> Rest</p>
       </section>
@@ -232,7 +233,7 @@ const JUMP_TEXT = { tocoda: 'To Coda', dc: 'D.C. al Coda', ds: 'D.S. al Coda' };
 const BAR_MARKS = { rs: false, re: false, volta: 0, sign: '', jump: '' };
 const UNITS = { w: 96, h: 48, q: 24, 8: 12, 16: 6, 32: 3 };  // in 96ths of a whole note, so triplets stay whole numbers
 const SPLIT = [[96, 'w'], [72, 'h', 1], [48, 'h'], [36, 'q', 1], [24, 'q'], [18, '8', 1], [12, '8'], [9, '16', 1], [6, '16'], [3, '32']];
-const DUR_KEY = { 1: 'w', 2: 'h', 4: 'q', 8: '8', 6: '16' };
+const DUR_KEY = { 1: 'w', 2: 'h', 4: 'q', 8: '8', 6: '16', 5: '32' };
 const DYN = { pp: 0.07, p: 0.11, mp: 0.16, mf: 0.22, f: 0.3, ff: 0.4 };                      // playback volume
 const ARTS = { staccato: 'a.', accent: 'a>', tenuto: 'a-', marcato: 'a^', fermata: 'a@a' };  // VexFlow glyph codes
 const $ = id => document.getElementById(id);
@@ -892,7 +893,7 @@ addEventListener('keydown', e => {
     : shift && /^Arrow(Left|Right)$/.test(key) ? 'Sel' + key.slice(5)
     : shift && /^[a-g]$/.test(key) ? 'chord:' + key
     : key === 'Tab' ? (doc.notes[cur]?.chord.length && !doc.notes[cur].rest ? 'Tab' : null)
-    : /^(Enter|Arrow.*|Home|End|Backspace|Delete|[a-h1-468.rtnsl#+=\- \[\]])$/.test(key) ? key : null;
+    : /^(Enter|Arrow.*|Home|End|Backspace|Delete|[a-h1-68.rtnsl#+=\- \[\]])$/.test(key) ? key : null;
   if (k) { e.preventDefault(); act(k); }
 });
 document.addEventListener('click', e => {
