@@ -148,7 +148,7 @@
     <button data-k="]" title="Up a semitone: the selected notes, or the whole sheet (key ])">▲ Up</button>
   </div></div>
   <div class="grp"><small>Play &amp; edit</small><div>
-    <button data-k=" " id="play" title="Play / stop (Space)">▶ Play</button>
+    <button data-k=" " id="play" title="Play from the cursor / stop (Space)">▶ Play</button>
     <button data-k="undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
   </div></div>
   <div class="grp"><small>Output</small><div>
@@ -197,7 +197,7 @@
         <p><kbd>Ctrl/Cmd</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> Copy, cut, paste</p>
       </section>
       <section><h4>Play and undo</h4>
-        <p><kbd>Space</kbd> Play or stop</p>
+        <p><kbd>Space</kbd> Play from the cursor, or stop</p>
         <p><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> Undo</p>
       </section>
       <section><h4>Pickup (anacrusis)</h4>
@@ -731,15 +731,24 @@ function stop() {
   timers.forEach(clearTimeout); timers = [];
   ac?.close(); ac = null; showCursor();
 }
+// Where in the playing order to start: at the cursor, or from the top when the cursor rests on the last note
+// (where it sits after typing or after a full playback), so Play right after entering notes plays the whole piece.
+// A cursor in a bar that is never played (between a D.C. and its coda) starts at the next note that is.
+function playFrom(seq, at, count) {
+  if (at >= count - 1) return 0;
+  const k = seq.findIndex(s => s.i === at);
+  return Math.max(0, k < 0 ? seq.findIndex(s => s.i > at) : k);
+}
 function play() {
   if (ac) return stop();
-  const ns = doc.notes, seq = playNotes(bars);
+  const ns = doc.notes, all = playNotes(bars), from = playFrom(all, range()[0], ns.length), seq = all.slice(from);
   if (!seq.length) return;
   ac = new AudioContext(); sel = null;
   const t0 = ac.currentTime + 0.05, sec = secPer(doc.tempo);
   const holds = k => seq[k + 1]?.i === seq[k].i + 1 && tiesTo(seq[k].i)
     && pitches(ns[seq[k].i]).map(midi).join() === pitches(ns[seq[k + 1].i]).map(midi).join();
   let t = t0, held = false, vol = DYN.mf;
+  for (const { i } of all.slice(0, from)) if (ns[i].dyn) vol = DYN[ns[i].dyn];   // the dynamic already in force at the cursor
   seq.forEach(({ i, len }, k) => {
     const n = ns[i];
     if (n.dyn) vol = DYN[n.dyn];
@@ -962,6 +971,9 @@ NOTE_FIELDS.forEach(id => {
     && same(shift({ step: 34, alter: 0 }, 1), { step: 35, alter: 0 }) && same(shift(C4, -1), { step: 27, alter: 0 })
     && shift({ step: 49, alter: 0 }, 2) === null, 'transpose');
   console.assert(4 * units({ dur: 'q' }) * secPer(120) === 2, 'timing');
+  const order = [0, 1, 2, 1, 2, 3].map(i => ({ i }));
+  console.assert(playFrom(order, 2, 4) === 2 && playFrom(order, 3, 4) === 0 && playFrom(order, -1, 0) === 0 && playFrom([], 1, 4) === 0
+    && playFrom([0, 1, 0, 1, 3].map(i => ({ i })), 2, 5) === 4, 'play from cursor');
 }
 
 W = fitWidth(); fill(); render(); openShared();
